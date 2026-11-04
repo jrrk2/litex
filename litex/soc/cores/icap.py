@@ -80,7 +80,7 @@ class ICAP(LiteXModule):
 
     A warm boot can for example be triggered by writing IPROG CMD (0xf) to CMD register (0b100).
     """
-    def __init__(self, with_csr=True, clk_divider=16, primitive="ICAPE2", simulation=False):
+    def __init__(self, with_csr=True, clk_divider=16, primitive="ICAPE2", simulation=False, with_bufg=False):
         self.write      = Signal()
         self.read       = Signal()
         self.done       = Signal()
@@ -100,7 +100,13 @@ class ICAP(LiteXModule):
         self.cd_icap = ClockDomain()
         icap_clk_counter = Signal(int(math.log2(clk_divider)))
         self.sync += icap_clk_counter.eq(icap_clk_counter + 1)
-        self.sync += self.cd_icap.clk.eq(icap_clk_counter[-1])
+        if with_bufg:
+            # a flow that inserts no clock buffers (nextpnr) would otherwise route this clock over the fabric
+            icap_clk_ff = Signal()
+            self.sync += icap_clk_ff.eq(icap_clk_counter[-1])
+            self.specials += Instance("BUFG", i_I=icap_clk_ff, o_O=self.cd_icap.clk)
+        else:
+            self.sync += self.cd_icap.clk.eq(icap_clk_counter[-1])
 
         # Generate ICAP bitstream sequence.
         self._csib  = _csib  = Signal(reset=1)

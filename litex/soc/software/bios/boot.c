@@ -205,6 +205,9 @@ static int serialboot_fail(int *failures)
 }
 
 /* Returns 1 if other boot methods should be tried */
+/* set by the sload command: an SFL upload that ends at the prompt instead of running the image */
+int serialboot_no_jump = 0;
+
 int serialboot(void)
 {
 	struct sfl_frame frame;
@@ -354,6 +357,10 @@ int serialboot(void)
 				/* Acknowledge and jump */
 				uart_write(SFL_ACK_SUCCESS);
 				jump_addr = get_uint32(&frame.payload[0]);
+				if (serialboot_no_jump) {
+					printf("\nupload complete, staying in the BIOS (jump to 0x%08x skipped)\n", (unsigned)jump_addr);
+					return 0;
+				}
 				boot(0, 0, 0, jump_addr);
 				break;
 			}

@@ -18,6 +18,8 @@ OBJECTS = boot-helper.o	\
 	  cmd_liteeth.o		\
 	  cmd_litesdcard.o  \
 	  cmd_litesata.o    \
+	  cmd_mmcm.o        \
+	  cmd_atspeed.o     \
 	  sim_debug.o		\
 	  main.o            \
 	  crt0.o
