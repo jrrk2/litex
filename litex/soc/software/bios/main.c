@@ -26,6 +26,7 @@
 #include "readline.h"
 #include "helpers.h"
 #include "command.h"
+#include "boot_mmcm.h"
 
 #include <generated/csr.h>
 #include <generated/soc.h>
@@ -211,6 +212,9 @@ __attribute__((__used__)) int main(int i, char **c)
 #endif
 #ifdef CSR_UART_BASE
 	uart_init();
+#ifdef BOOT_MMCM_MULT
+	boot_mmcm();   /* may reset the SoC, at its running frequency */
+#endif
 #endif
 
 #ifdef CONFIG_HAS_I2C

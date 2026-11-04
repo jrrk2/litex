@@ -101,4 +101,27 @@ static void mmcm_handler(int nb_params, char **params)
 }
 define_command(mmcm, mmcm_handler, "Reprogram the system MMCM (mult [div])", SYSTEM_CMDS);
 
+#ifdef BOOT_MMCM_MULT
+#include "../boot_mmcm.h"
+/* The SoC's own running frequency, when it is not the one its MMCM was built with: called early
+ * in the BIOS.  Reprogramming resets the SoC, so this runs again afterwards, measures the target
+ * and returns; a button that restores the built frequency gets corrected the same way.  */
+void boot_mmcm(void)
+{
+	char m[8], d[8];
+	char *params[2] = { m, d };
+	/* clkctl_freq counts system clocks per 2^20 cycles of the 200 MHz input */
+	unsigned want = (unsigned)(((uint64_t)1 << 20) * BOOT_MMCM_MULT / (12 * BOOT_MMCM_DIV));
+	unsigned got;
+	busy_wait(20);   /* two gate periods, since the counter restarted with the reset */
+	got = clkctl_freq_read();
+	if (got > want - want / 100 && got < want + want / 100)
+		return;
+	/* the BIOS's libc has no snprintf: the multiplier is at most 63, the divider one digit */
+	m[0] = '0' + BOOT_MMCM_MULT / 10; m[1] = '0' + BOOT_MMCM_MULT % 10; m[2] = 0;
+	d[0] = '0' + BOOT_MMCM_DIV; d[1] = 0;
+	mmcm_handler(2, params);
+}
+#endif
+
 #endif
