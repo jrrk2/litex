@@ -32,7 +32,7 @@
 #endif
 
 #ifndef SDCARD_CLK_FREQ
-#define SDCARD_CLK_FREQ 25000000
+#define SDCARD_CLK_FREQ 12500000
 #endif
 
 #define DIV_ROUND_UP(n, d) (((n) + (d) - 1) / (d))
@@ -191,9 +191,9 @@ int sdcard_app_cmd(uint16_t rca) {
 }
 
 int sdcard_app_send_op_cond(int hcs) {
-	uint32_t arg = 0x10ff8000;
+	uint32_t arg = 0x00ff8000;
 	if (hcs)
-		arg |= 0x60000000;
+		arg |= 0x40000000;
 #ifdef SDCARD_DEBUG
 	printf("ACMD41: APP_SEND_OP_COND, arg: %08" PRIx32 "\n", arg);
 #endif
@@ -553,6 +553,7 @@ int sdcard_init(void) {
 	uint32_t r[SD_CMD_RESPONSE_SIZE/4];
 	uint32_t scr_buf[2];
 	bool support_4bit;
+	int status;
 
 	sdcard_phy_settings_write(SD_PHY_SPEED_1X);
 
@@ -573,17 +574,17 @@ int sdcard_init(void) {
 		if (sdcard_send_ext_csd() == SD_OK)
 			break;
 	}
-	if (timeout == 0)
+	if (timeout == 0) {
+		printf("SDCard init failed: CMD8/send interface condition timed out\n");
 		return 0;
-
-	/* Set SD clk freq to Operational frequency */
-	sdcard_set_clk_freq(SDCARD_CLK_FREQ, 0);
-	busy_wait(1);
+	}
 
 	/* Set SDCard in Operational state */
 	for (timeout=1000; timeout>0; timeout--) {
-		sdcard_app_cmd(0);
-		if (sdcard_app_send_op_cond(1) == SD_OK) {
+		status = sdcard_app_cmd(0);
+		if (status == SD_OK)
+			status = sdcard_app_send_op_cond(1);
+		if (status == SD_OK) {
 			csr_rd_buf_uint32(CSR_SDCARD_CORE_CMD_RESPONSE_ADDR,
 			  r, SD_CMD_RESPONSE_SIZE/4);
 
@@ -592,64 +593,99 @@ int sdcard_init(void) {
 		}
 		busy_wait(1);
 	}
-	if (timeout == 0)
+	if (timeout == 0) {
+		printf("SDCard init failed: ACMD41/card did not become ready, status %d, OCR 0x%08" PRIx32 "\n", status, r[0]);
 		return 0;
+	}
+
+	/* Set SD clk freq to Operational frequency after ACMD41 is complete. */
+	sdcard_set_clk_freq(SDCARD_CLK_FREQ, 0);
+	busy_wait(1);
 
 	/* Get the CCS bit from the OCR: standard capacity ver2.00+ cards (CCS=0)
 	   take byte addresses in block commands instead of block addresses. */
 	sdcard_ccs = (r[0] >> 30) & 0x1;
 
 	/* Send identification */
-	if (sdcard_all_send_cid() != SD_OK)
+	status = sdcard_all_send_cid();
+	if (status != SD_OK) {
+		printf("SDCard init failed: CMD2/all-send-CID status %d\n", status);
 		return 0;
+	}
 #ifdef SDCARD_DEBUG
 	sdcard_decode_cid();
 #endif
 	/* Set Relative Card Address (RCA) */
-	if (sdcard_set_relative_address() != SD_OK)
+	status = sdcard_set_relative_address();
+	if (status != SD_OK) {
+		printf("SDCard init failed: CMD3/set-RCA status %d\n", status);
 		return 0;
+	}
 	rca = sdcard_decode_rca();
 
 	/* Set CID */
-	if (sdcard_send_cid(rca) != SD_OK)
+	status = sdcard_send_cid(rca);
+	if (status != SD_OK) {
+		printf("SDCard init failed: CMD10/send-CID status %d\n", status);
 		return 0;
+	}
 #ifdef SDCARD_DEBUG
 	/* FIXME: add cid decoding (optional) */
 #endif
 
 	/* Set CSD */
-	if (sdcard_send_csd(rca) != SD_OK)
+	status = sdcard_send_csd(rca);
+	if (status != SD_OK) {
+		printf("SDCard init failed: CMD9/send-CSD status %d\n", status);
 		return 0;
+	}
 #ifdef SDCARD_DEBUG
 	sdcard_decode_csd();
 #endif
 
 	/* Select card */
-	if (sdcard_select_card(rca) != SD_OK)
+	status = sdcard_select_card(rca);
+	if (status != SD_OK) {
+		printf("SDCard init failed: CMD7/select-card status %d\n", status);
 		return 0;
+	}
 
 	/* Switch speed */
-	if (sdcard_switch(SD_SWITCH_SWITCH, SD_GROUP_ACCESSMODE, SD_SPEED_SDR25) != SD_OK)
+	status = sdcard_switch(SD_SWITCH_SWITCH, SD_GROUP_ACCESSMODE, SD_SPEED_SDR25);
+	if (status != SD_OK) {
+		printf("SDCard init failed: CMD6/switch-speed status %d\n", status);
 		return 0;
+	}
 
 	/* Get SCR */
-	if (sdcard_get_scr(scr_buf, rca) == 0)
+	if (sdcard_get_scr(scr_buf, rca) == 0) {
+		printf("SDCard init failed: ACMD51/read-SCR failed\n");
 		return 0;
+	}
 
 	sdcard_decode_scr(scr_buf, &support_4bit);
 
 	if (support_4bit) {
 		/* Set 4-bit bus width */
-		if (sdcard_app_cmd(rca) != SD_OK)
+		status = sdcard_app_cmd(rca);
+		if (status != SD_OK) {
+			printf("SDCard init failed: CMD55/app-cmd before ACMD6 status %d\n", status);
 			return 0;
-		if (sdcard_app_set_bus_width() != SD_OK)
+		}
+		status = sdcard_app_set_bus_width();
+		if (status != SD_OK) {
+			printf("SDCard init failed: ACMD6/set-bus-width status %d\n", status);
 			return 0;
+		}
 		sdcard_phy_settings_write(SD_PHY_SPEED_4X);
 	}
 
 	/* Set block length */
-	if (sdcard_app_set_blocklen(512) != SD_OK)
+	status = sdcard_app_set_blocklen(512);
+	if (status != SD_OK) {
+		printf("SDCard init failed: CMD16/set-blocklen status %d\n", status);
 		return 0;
+	}
 
 	return 1;
 }
